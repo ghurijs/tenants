@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Tenant checks for `@ghuri/orm`'s upserts (needs `@ghuri/orm` 0.1.0-alpha.10 or later): `upsert()` and
+  `bulkCreate({ updateConflicts })` fill and check the tenant and foreign keys as `bulkCreate()` does, and refuse
+  (`CrossTenantError`) a conflict target without the tenant field, such as `'pk'` or a globally unique field, since
+  the conflicting row could belong to another tenant, and an update that changes the tenant.
+
 ## 0.1.0-alpha.4
 
 - `tenantNotRequired(view)` (Django's `login_not_required`, for `TENANTS.REQUIRED`): a marked view or mounted Hono
