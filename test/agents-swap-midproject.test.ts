@@ -86,8 +86,15 @@ afterAll(() => {
 })
 
 /** Test-only: forget relations resolved before a settings change (a real project restarts instead). */
+/** Every agents model with a foreign key to the conversation (Message, Run, and any added later). */
+function conversationChildren(): any[] {
+  return (modelRegistry.getModels('agents') as any[]).filter(
+    (M) => M._meta.getForwardField('conversation')?.isRelation,
+  )
+}
+
 function forgetConversationTargets() {
-  for (const M of [Message, Run] as any[]) {
+  for (const M of conversationChildren()) {
     const f = M._meta.getForwardField('conversation')
     const old = f.resolvedTarget
     const rels = old?._meta._relatedObjects
