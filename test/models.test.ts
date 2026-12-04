@@ -211,6 +211,84 @@ describe.each(backends)('tenant-scoped models (%s)', (using) => {
       expect((await Product.unscoped.get({ pk: w.pB.pk })).title).toBe('Shirt')
     })
 
+    it('checks upsert() and bulkCreate({ updateConflicts }): only rows of the current tenant are updated', async () => {
+      const w = await seed()
+      // Store B has a 'mug'; store A upserts its own.
+      await runAsTenant(w.b, () => Product.objects.create({ title: 'B mug', handle: 'mug' }))
+      await runAsTenant(w.a, async () => {
+        // The conflict target includes the tenant: store A's 'mug' is a new row, B's stays untouched.
+        const mine = await Product.objects.upsert(
+          { title: 'A mug', handle: 'mug' },
+          { conflict: ['store', 'handle'], update: ['title'] },
+        )
+        expect(mine!.storeId).toBe(w.a.pk)
+        const again = await Product.objects.upsert(
+          { title: 'A mug 2', handle: 'mug' },
+          { conflict: ['store', 'handle'], update: ['title'], returning: ['title'] },
+        )
+        expect(again).toEqual({ title: 'A mug 2' })
+        // Without the tenant in the conflict target, a conflict could hit another tenant's row: refused.
+        await expect(
+          Product.objects.upsert(
+            { id: w.pB.pk, title: 'x', handle: 'x' },
+            { conflict: 'pk', update: ['title'] },
+          ),
+        ).rejects.toThrow(CrossTenantError)
+        await expect(
+          Product.objects.upsert({ title: 'x', handle: 'mug' }, { conflict: ['handle'], update: ['title'] }),
+        ).rejects.toThrow(CrossTenantError)
+        await expect(
+          Product.objects.upsert(
+            { title: 'x', handle: 'mug' },
+            { conflict: ['store', 'handle'], update: ['title', 'store'] },
+          ),
+        ).rejects.toThrow(CrossTenantError)
+        await expect(
+          Product.objects.upsert(
+            { title: 'x', handle: 'y', store: w.b },
+            { conflict: ['store', 'handle'], update: ['title'] },
+          ),
+        ).rejects.toThrow(CrossTenantError)
+        await expect(
+          Product.objects.upsert(
+            { title: 'x', handle: 'y', collection: w.colB },
+            { conflict: ['store', 'handle'], update: ['title'] },
+          ),
+        ).rejects.toThrow(CrossTenantError)
+        await expect(
+          Product.objects.upsert(
+            { title: 'x', handle: 'mug' },
+            { conflict: ['store', 'handle'], update: { collection: w.colB } },
+          ),
+        ).rejects.toThrow(CrossTenantError)
+
+        const made = await Product.objects.bulkCreate([new Product({ title: 'Bulk mug', handle: 'mug' })], {
+          updateConflicts: true,
+          uniqueFields: ['store', 'handle'],
+          updateFields: ['title'],
+        })
+        expect(made[0].pk).toBe(mine!.pk)
+        await expect(
+          Product.objects.bulkCreate([new Product({ title: 'x', handle: 'mug' })], {
+            updateConflicts: true,
+            uniqueFields: ['handle'],
+            updateFields: ['title'],
+          }),
+        ).rejects.toThrow(CrossTenantError)
+      })
+      await expect(
+        Product.objects.upsert(
+          { title: 'x', handle: 'z' },
+          { conflict: ['store', 'handle'], update: ['title'] },
+        ),
+      ).rejects.toThrow()
+      const mugs = await Product.unscoped
+        .filter({ handle: 'mug' })
+        .orderBy('title')
+        .valuesList('title', { flat: true })
+      expect(mugs).toEqual(['B mug', 'Bulk mug'])
+    })
+
     it("deletes only the current tenant's rows", async () => {
       const w = await seed()
       await runAsTenant(w.a, async () => {

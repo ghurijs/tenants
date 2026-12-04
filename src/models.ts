@@ -169,6 +169,8 @@ export class TenantQuerySet<T = any> extends QuerySet<T> {
     if (objs.length && tenantMode() !== 'bypass') {
       const model = this.model
       const tenantPk = requireTenant(`bulkCreate() on ${model._meta.objectName}`).pk
+      if (opts?.updateConflicts)
+        this.assertConflictInTenant('bulkCreate()', opts.uniqueFields, opts.updateFields)
       const attname = tenantAttname(model, this.tenantField)
       for (const o of objs as any[]) {
         if (o[attname] === null || o[attname] === undefined) o[attname] = tenantPk
@@ -177,8 +179,62 @@ export class TenantQuerySet<T = any> extends QuerySet<T> {
         }
       }
       await verifyForeignKeys(model, objs as any[], tenantPk)
+      const update = opts?.updateConflicts ? opts.updateFields : undefined
+      if (update && !Array.isArray(update))
+        await verifyForeignKeys(model, [update], tenantPk, { byName: true })
     }
     return super.bulkCreate(objs, opts)
+  }
+
+  /**
+   * An upsert (`upsert()`, `bulkCreate({ updateConflicts })`) updates whatever row it conflicts with, so the
+   * conflict target must include the tenant field: then only a row of the current tenant can conflict (the new
+   * row carries the current tenant). The update may not change the tenant either.
+   */
+  private assertConflictInTenant(op: string, conflict: unknown, update: unknown): void {
+    const model = this.model
+    const name = model._meta.objectName
+    const field = this.tenantField
+    const attname = tenantAttname(model, field)
+    const names = (Array.isArray(conflict) ? conflict : conflict === 'pk' ? ['pk'] : []).flatMap(
+      (n: string) => (n === 'pk' ? model._meta.pkFields.flatMap((f) => [f.name, f.attname]) : [n]),
+    )
+    if (!names.includes(field) && !names.includes(attname)) {
+      throw new CrossTenantError(
+        `${op} on ${name} must include '${field}' in its conflict fields, so that only a row of the current tenant can be updated.`,
+      )
+    }
+    const updated = Array.isArray(update) ? update : Object.keys((update as object) ?? {})
+    if (updated.includes(field) || updated.includes(attname))
+      throw new CrossTenantError(`${op} cannot change the tenant of ${name} rows.`)
+  }
+
+  override async upsert(row: any, opts: any): Promise<any> {
+    if (tenantMode() !== 'bypass') {
+      const model = this.model
+      const name = model._meta.objectName
+      const tenantPk = requireTenant(`upsert() on ${name}`).pk
+      this.assertConflictInTenant('upsert()', opts?.conflict, opts?.update)
+      const field = this.tenantField
+      const attname = tenantAttname(model, field)
+      const isInstance = row && typeof row === 'object' && typeof row.constructor?._meta === 'object'
+      if (isInstance) {
+        if (row[attname] === null || row[attname] === undefined) row[attname] = tenantPk
+        else if (!samePk(row[attname], tenantPk))
+          throw new CrossTenantError(`upsert() got a ${name} of another tenant.`)
+        await verifyForeignKeys(model, [row], tenantPk)
+      } else {
+        const given = field in (row ?? {}) ? row[field] : attname in (row ?? {}) ? row[attname] : undefined
+        if (given === null || given === undefined) row = { ...row, [attname]: tenantPk }
+        else if (!samePk(pkOf(given), tenantPk))
+          throw new CrossTenantError(`upsert() got a ${name} of another tenant.`)
+        await verifyForeignKeys(model, [row], tenantPk, { byName: true })
+      }
+      const update = opts?.update
+      if (update && !Array.isArray(update))
+        await verifyForeignKeys(model, [update], tenantPk, { byName: true })
+    }
+    return super.upsert(row, opts)
   }
 
   override async bulkUpdate(objs: T[], fields: string[], opts?: { batchSize?: number }): Promise<number> {
