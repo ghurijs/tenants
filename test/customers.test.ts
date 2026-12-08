@@ -48,7 +48,7 @@ const urls = [
   path(
     'login/',
     csrfExempt(async (c: Context) => {
-      const { email, password } = await c.req.json()
+      const { email, password } = await c.req.json<{ email: string; password: string }>()
       const customer = (await Customer.objects.filter({ email }).first()) as Customer | null
       if (!customer || !(await customer.checkPassword(password))) return json(c, { error: 'invalid' }, 400)
       const refresh = await CustomerRefreshToken.forUser(customer as any)

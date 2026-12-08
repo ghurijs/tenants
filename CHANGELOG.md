@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- Hono 5: the `hono` peer and dev dependency is now `^5.0.0` and the `@hono/node-server` dev dependency `^2.1.11`, and
+  `engines.node` is `>=22.12` (Hono 5 needs it). Apps must upgrade `hono` with this release.
+
 ## 0.1.0-alpha.5
 
 - Tenant checks for `@ghuri/orm`'s upserts (needs `@ghuri/orm` 0.1.0-alpha.10 or later): `upsert()` and
